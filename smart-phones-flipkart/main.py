@@ -1,47 +1,76 @@
-
+import csv
 import time
+from pathlib import Path
 
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
 
-from helpers import Helpers
+from utils.helpers import Helpers
+from utils.phone_helpers import save_phone_list, read_phone_list, save_phone_details
+from scrapers.scrape_phone_details import scrape_phone_details
 from scrapers.scrape_phone_list import scrape_phone_list
-from  scrapers.scrape_phone_details import scrape_phone_details
 
 
-url = "https://www.flipkart.com/search?q=smartphones"
+SCRAPE_MODE = "list"  # Use "details" or "list" to scrape details or list of phones.
+BRAND_NUMBER = 2
 
-options = Options()
-options.add_argument("--start-maximized")
-options.add_experimental_option("excludeSwitches", ["enable-automation"])
-options.add_argument("--disable-blink-features=AutomationControlled")
+BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = BASE_DIR / "data"
+PHONE_LIST_CSV = DATA_DIR / "phone_list.csv"
+PHONE_DETAILS_CSV = DATA_DIR / "phone_details.csv"
 
-driver = webdriver.Chrome(options=options)
-helpers = Helpers(driver)
+SEARCH_URL = "https://www.flipkart.com/search?q=smartphones"
+LIST_FIELDS = ("name", "url", "price", "avg_rating", "ratings_and_reviews", "memory_info", "display_info", "camera_info", "battery_info", "processor_info", "warranty_info")
 
-try:
 
-    driver.get(url)
-    time.sleep(3)
 
-    # Select brand
-    helpers.open_brand_popup()
-    helpers.select_brand(2)
+def main():
+    if SCRAPE_MODE not in ("list", "details"):
+        raise ValueError('SCRAPE_MODE must be either "list" or "details".')
 
-    # Apply filters
-    helpers.apply_filters()
+    DATA_DIR.mkdir(exist_ok=True)
 
-    filtered_url = driver.current_url
-    print("Filtered URL:", filtered_url)
+    if SCRAPE_MODE == "details":
+        products = read_phone_list(PHONE_LIST_CSV)
 
-    # Scrape all listing pages
-    all_products = scrape_phone_list(helpers)
+    options = Options()
+    options.add_argument("--start-maximized")
+    options.add_experimental_option("excludeSwitches", ["enable-automation"])
+    options.add_argument("--disable-blink-features=AutomationControlled")
 
-    product_url = all_products[0]["url"]
-    p_u = 'https://www.flipkart.com/motorola-edge-70-fusion-pantone-silhouette-512-gb/p/itm296e356d06dfe?pid=MOBHNSA6EXSZXYUH&lid=LSTMOBHNSA6EXSZXYUHIGVMTN&marketplace=FLIPKART&q=smartphones&store=tyy%2F4io&srno=s_1_10&otracker=search&fm=organic&iid=f61bf7ad-f1a9-4fc6-b460-041d850bb240.MOBHNSA6EXSZXYUH.SEARCH&ppt=sp&ppn=sp&qH=6ea4465d0add4685&ov_redirect=true'
-    scrape_phone_details(driver, product_url)
+    driver = webdriver.Chrome(options=options)
+    try:
+        if SCRAPE_MODE == "list":
+            helpers = Helpers(driver)
+            driver.get(SEARCH_URL)
+            time.sleep(3)
 
-    input("Press Enter to close browser...")
+            helpers.open_brand_popup()
+            helpers.select_brand(BRAND_NUMBER)
+            helpers.apply_filters()
 
-finally:
-    driver.quit()
+            print("Filtered URL:", driver.current_url)
+            products = scrape_phone_list(helpers)
+            save_phone_list(products, PHONE_LIST_CSV)
+        else:
+            details_rows = []
+            for index, product in enumerate(products, start=1):
+                print(
+                    f"\n========== PHONE {index}/{len(products)}: "
+                    f"{product.get('name', '')} =========="
+                )
+                specs = scrape_phone_details(driver, product["url"])
+                if specs:
+                    details_rows.append({
+                        "name": product.get("name", ""),
+                        "url": product["url"],
+                        **specs,
+                    })
+
+            save_phone_details(details_rows, PHONE_DETAILS_CSV)
+    finally:
+        driver.quit()
+
+
+if __name__ == "__main__":
+    main()

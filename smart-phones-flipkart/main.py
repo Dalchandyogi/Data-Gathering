@@ -1,4 +1,3 @@
-import csv
 import time
 from pathlib import Path
 
@@ -6,13 +5,19 @@ from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
 
 from utils.helpers import Helpers
-from utils.phone_helpers import save_phone_list, read_phone_list, save_phone_details
+from utils.phone_helpers import (
+    save_phone_list,
+    read_phone_list,
+    read_phone_detail_urls,
+    save_phone_details,
+    mark_phone_details_fetched,
+)
 from scrapers.scrape_phone_details import scrape_phone_details
 from scrapers.scrape_phone_list import scrape_phone_list
 
 
-SCRAPE_MODE = "list"  # Use "details" or "list" to scrape details or list of phones.
-BRAND_NUMBER = 2
+SCRAPE_MODE = "details"  # Use "details" or "list" to scrape details or list of phones.
+BRAND_NUMBER = 8
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
@@ -20,8 +25,6 @@ PHONE_LIST_CSV = DATA_DIR / "phone_list.csv"
 PHONE_DETAILS_CSV = DATA_DIR / "phone_details.csv"
 
 SEARCH_URL = "https://www.flipkart.com/search?q=smartphones"
-LIST_FIELDS = ("name", "url", "price", "avg_rating", "ratings_and_reviews", "memory_info", "display_info", "camera_info", "battery_info", "processor_info", "warranty_info")
-
 
 
 def main():
@@ -32,6 +35,17 @@ def main():
 
     if SCRAPE_MODE == "details":
         products = read_phone_list(PHONE_LIST_CSV)
+        if not products:
+            print("No phone records available for detail scraping.")
+            return
+        products = [
+            product
+            for product in products
+            if not product["is_details_fetched"]
+        ]
+        if not products:
+            print("All phone details have already been fetched.")
+            return
 
     options = Options()
     options.add_argument("--start-maximized")
@@ -53,21 +67,52 @@ def main():
             products = scrape_phone_list(helpers)
             save_phone_list(products, PHONE_LIST_CSV)
         else:
-            details_rows = []
+            detail_urls = read_phone_detail_urls(PHONE_DETAILS_CSV)
             for index, product in enumerate(products, start=1):
+                product_url = product.get("url", "").strip()
+                if not product_url:
+                    print(f"Skipping record {index}: missing product URL.")
+                    continue
+
                 print(
                     f"\n========== PHONE {index}/{len(products)}: "
                     f"{product.get('name', '')} =========="
                 )
-                specs = scrape_phone_details(driver, product["url"])
-                if specs:
-                    details_rows.append({
-                        "name": product.get("name", ""),
-                        "url": product["url"],
-                        **specs,
-                    })
+                try:
+                    if product_url not in detail_urls:
+                        specs = scrape_phone_details(driver, product_url)
+                        if not specs:
+                            print("No specifications scraped; leaving progress as False.")
+                            continue
 
-            save_phone_details(details_rows, PHONE_DETAILS_CSV)
+                        save_phone_details(
+                            [{
+                                "name": product.get("name", ""),
+                                "url": product_url,
+                                **specs,
+                            }],
+                            PHONE_DETAILS_CSV,
+                        )
+                        detail_urls.add(product_url)
+                    else:
+                        print(
+                            "Details already exist for this URL; "
+                            "updating listing progress without scraping."
+                        )
+                except Exception as error:
+                    print(
+                        f"Detail scraping or saving failed for {product_url}: "
+                        f"{error}"
+                    )
+                    continue
+
+                try:
+                    mark_phone_details_fetched(PHONE_LIST_CSV, product_url)
+                except Exception as error:
+                    print(
+                        f"Details are saved, but listing progress could not be "
+                        f"updated for {product_url}: {error}"
+                    )
     finally:
         driver.quit()
 

@@ -1,4 +1,5 @@
 import csv
+import json
 import os
 import tempfile
 
@@ -51,38 +52,85 @@ def _write_csv_atomically(csv_path, fieldnames, rows):
             os.remove(temporary_path)
 
 
+def _write_json_atomically(json_path, data):
+    json_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=json_path.parent,
+            delete=False,
+        ) as json_file:
+            temporary_path = json_file.name
+            json.dump(data, json_file, ensure_ascii=False, indent=2)
+            json_file.write("\n")
+        os.replace(temporary_path, json_path)
+    finally:
+        if temporary_path and os.path.exists(temporary_path):
+            os.remove(temporary_path)
+
+
+def read_completed_brands(json_path):
+    if not json_path.exists() or json_path.stat().st_size == 0:
+        return set()
+
+    with json_path.open("r", encoding="utf-8") as json_file:
+        progress = json.load(json_file)
+
+    if not isinstance(progress, dict):
+        raise ValueError(f"Invalid progress data in JSON file: {json_path}")
+    completed = progress.get("completed_brands", [])
+    if not isinstance(completed, list) or not all(
+        isinstance(brand, str) for brand in completed
+    ):
+        raise ValueError(
+            f"Invalid completed_brands data in progress file: {json_path}"
+        )
+    return set(completed)
+
+
+def save_completed_brands(json_path, completed_brands):
+    _write_json_atomically(
+        json_path,
+        {"completed_brands": sorted(completed_brands)},
+    )
+
+
 def _is_true(value):
     return str(value).strip().lower() in ("true", "1", "yes", "y")
 
 
 def save_phone_list(products, csv_path):
     previous_rows, previous_fields = _read_csv(csv_path)
-    previous_by_url = {
-        row.get("url"): row
-        for row in previous_rows
-        if row.get("url")
-    }
+    products_by_url = {}
+    for previous in previous_rows:
+        product_url = previous.get("url")
+        if not product_url or product_url in products_by_url:
+            continue
+        previous["is_details_fetched"] = _is_true(
+            previous.get("is_details_fetched", False)
+        )
+        products_by_url[product_url] = previous
 
-    seen_urls = set()
-    unique_products = []
     for product in products:
         product_url = product.get("url")
-        if not product_url or product_url in seen_urls:
+        if not product_url:
             continue
-        seen_urls.add(product_url)
 
-        previous = previous_by_url.get(product_url, {})
+        previous = products_by_url.get(product_url, {})
         merged_product = dict(previous)
         merged_product.update(product)
         merged_product["is_details_fetched"] = _is_true(
             previous.get("is_details_fetched", False)
         )
-        unique_products.append(merged_product)
+        products_by_url[product_url] = merged_product
 
     fieldnames = list(LIST_FIELDS)
     for field in previous_fields:
         if field not in fieldnames:
             fieldnames.append(field)
+    unique_products = list(products_by_url.values())
     for product in unique_products:
         for field in product:
             if field not in fieldnames:

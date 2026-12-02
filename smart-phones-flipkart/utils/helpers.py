@@ -39,6 +39,14 @@ class Helpers:
     def get_brand_count(self) -> int:
         return len(self.driver.find_elements(By.XPATH, self.BRAND_ROWS))
 
+    def get_brand_names(self) -> list:
+        brand_names = []
+        for row in self.driver.find_elements(By.XPATH, self.BRAND_ROWS):
+            name = row.get_attribute("title")
+            if name:
+                brand_names.append(name)
+        return brand_names
+
     def is_brand_checked(self, row_xpath: str) -> bool:
         boxes = self.driver.find_elements(By.XPATH, f'{row_xpath}//input[@type="checkbox"]')
         return bool(boxes) and boxes[0].is_selected()

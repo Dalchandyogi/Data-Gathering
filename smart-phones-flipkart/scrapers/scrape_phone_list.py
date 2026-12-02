@@ -8,8 +8,7 @@ def scrape_phone_list(helpers):
     seen_urls = set()
     page_number = 1
 
-    # while True:
-    while page_number <= 1:  # Limit to 1 pages for testing; remove this line for full scraping   
+    while True:
 
         print(f"\n========== PAGE {page_number} ==========")
 

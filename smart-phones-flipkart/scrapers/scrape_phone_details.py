@@ -166,8 +166,11 @@ def scrape_phone_details(driver, product_url):
     print("Product page opened.")
 
     # 2. Scroll down + click Specifications
-    if not click_by_exact_text(driver, "Specifications"):
-        return None
+    if not click_by_exact_text(driver, "Specifications", attempts=1):
+        if not click_by_exact_text(driver, "All details"):
+            return None
+        if not click_by_exact_text(driver, "Specifications"):
+            return None
 
     # 3. Click "See more" (exact text avoids Showcase's "Show More")
     if not click_by_exact_text(driver, "See more"):
